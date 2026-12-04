@@ -1,0 +1,8 @@
+venv/
+.env
+__pycache__/
+*.db
+chroma_db/
+API KEY GEMENI.txt
+*.key
+.env.*
