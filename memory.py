@@ -18,12 +18,14 @@ def setup():
 def save_research(goal, report):
     setup()
     conn = sqlite3.connect(DB_FILE)
-    conn.execute(
+    cursor = conn.execute(
         "INSERT INTO research (goal, report, created_at) VALUES (?, ?, ?)",
         (goal, report, datetime.now().strftime("%Y-%m-%d %H:%M")),
     )
+    research_id = cursor.lastrowid
     conn.commit()
     conn.close()
+    return research_id
 
 
 def list_research():

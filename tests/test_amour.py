@@ -52,3 +52,13 @@ def test_memory_saves_and_reads(tmp_path):
     rows = memory.list_research()
     assert rows[0][1] == "test goal"
     assert memory.get_report(rows[0][0]) == "test report"
+
+
+def test_smart_memory_finds_similar_research(tmp_path):
+    # Uses Chroma's free local model (downloaded once, about 80 MB). No API calls.
+    import semantic
+    semantic.CHROMA_PATH = str(tmp_path / "chroma")
+    semantic.remember(1, "wholesale suppliers of phone cases in Pakistan", "Hall Road Lahore ...")
+    semantic.remember(2, "skincare content ideas for TikTok", "Morning routine videos ...")
+    related = semantic.find_related("mobile covers wholesale Karachi")
+    assert related[0][1] == "wholesale suppliers of phone cases in Pakistan"

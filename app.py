@@ -7,6 +7,7 @@ from memory import list_research, get_report, add_watch, list_watches
 from watcher import run_due_watches, is_due
 from logger import log
 from llm import is_limit_error, LIMIT_MESSAGE
+from semantic import find_related
 
 FRIENDLY_ERROR = ("AMOUR hit a problem. Check your internet, or wait a minute "
                   "if you've used the free limit. Details are saved in amour.log.")
@@ -42,6 +43,17 @@ if st.button("Make a plan") and goal.strip():
 
 # Phase 2: you approve or cancel
 if "pending" in st.session_state:
+    try:
+        related = find_related(goal)
+    except Exception:
+        related = []
+    if related:
+        st.info("🧠 You researched something similar before:")
+        for rid, old_goal, distance in related:
+            if st.button(f"Open: {old_goal}", key=f"rel{rid}"):
+                st.session_state["report"] = get_report(rid)
+                del st.session_state["pending"]
+                st.rerun()
     st.subheader("AMOUR wants to run these searches:")
     for i, q in enumerate(st.session_state["pending"], start=1):
         st.write(f"{i}. {q}")

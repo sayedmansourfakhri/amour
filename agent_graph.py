@@ -7,6 +7,7 @@ from planner import make_plan
 from searcher import run_searches
 from writer import remove_duplicates, write_report
 from memory import save_research
+from semantic import remember
 from checker import filter_sources, MIN_GOOD_SOURCES
 
 MAX_ROUNDS = 2
@@ -62,7 +63,11 @@ def write_node(state):
 
 
 def save_node(state):
-    save_research(state["goal"], state["report"])
+    research_id = save_research(state["goal"], state["report"])
+    try:
+        remember(research_id, state["goal"], state["report"])
+    except Exception as e:
+        print(f"(Smart memory skipped: {e})")
     print("\n(Saved to AMOUR's memory)")
     return {}
 
