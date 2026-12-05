@@ -8,8 +8,12 @@ load_dotenv()
 MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 
 
-def get_llm():
-    main, *backups = [ChatGoogleGenerativeAI(model=m, max_retries=1) for m in MODELS]
+def get_llm(tools=None):
+    models = [ChatGoogleGenerativeAI(model=m, max_retries=1) for m in MODELS]
+    if tools:
+        # "bind" the tools so Gemini knows it is ALLOWED to call them
+        models = [m.bind_tools(tools) for m in models]
+    main, *backups = models
     return main.with_fallbacks(backups)
 
 

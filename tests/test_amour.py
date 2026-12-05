@@ -91,3 +91,35 @@ def test_chat_finds_the_right_paragraph(tmp_path):
                                               "TikTok morning skincare routines get the most views.")
     best_text, best_goal = semantic.search_chunks("where are wholesale phone cover shops?", 1)[0]
     assert "Hall Road" in best_text
+
+
+def test_calculator_tool_does_safe_maths():
+    from tools import calculator
+    assert calculator.invoke({"expression": "(600-450)/600*100"}) == "25.0"
+    assert "error" in calculator.invoke({"expression": "__import__('os')"}).lower()
+
+
+def test_tool_agent_turns_urls_into_numbers():
+    from langchain_core.messages import AIMessage, ToolMessage
+    from tool_graph import finalize_node
+    messages = [ToolMessage("URL: https://a.com/x\nTITLE: Site A\nTEXT: ...", tool_call_id="1"),
+                AIMessage("Fact one [https://a.com/x]. Fact two [https://a.com/x]. Bad [https://facebook.com/p].")]
+    result = finalize_node({"messages": messages})
+    assert result["report"].startswith("Fact one [1]. Fact two [1]. Bad .")
+    assert result["sources"][0]["title"] == "Site A"
+
+
+def test_first_weekly_check_has_nothing_to_compare():
+    from changes import describe_changes, source_urls
+    assert source_urls("Text\n\nSources:\n[1] A - https://a.com\n") == {"https://a.com"}
+    assert describe_changes("goal", "", "new report").startswith("First check")
+
+
+def test_planner_gets_past_knowledge(tmp_path):
+    import semantic
+    semantic.CHROMA_PATH = str(tmp_path / "chroma")
+    semantic.remember(1, "wholesale suppliers of phone cases in Pakistan",
+                      "Hall Road in Lahore has many mobile cover wholesalers [1].\n\nSources:\n")
+    known = semantic.past_knowledge("phone case wholesalers in Lahore")
+    assert "Hall Road" in known
+    assert semantic.past_knowledge("solar panels in Germany") == ""

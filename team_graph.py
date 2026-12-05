@@ -16,7 +16,7 @@ from writer import remove_duplicates
 from checker import filter_sources
 from critic import critique_and_improve
 from memory import save_research
-from semantic import remember
+from semantic import remember, past_knowledge
 
 llm = get_llm()
 
@@ -37,6 +37,7 @@ class TeamState(TypedDict):
     report: str
     critic_notes: list
     rounds: int
+    memory_used: bool
 
 
 class SpecialistTask(TypedDict):
@@ -53,9 +54,15 @@ def clean_json(text):
 
 def supervisor_node(state):
     options = "\n".join(f"- {k}: {v}" for k, v in SPECIALISTS.items())
+    try:
+        known = past_knowledge(state["goal"])
+    except Exception:
+        known = ""
+    memory_part = (f"Already known from past research:\n{known}\nFocus searches on what is NEW.\n\n"
+                   if known else "")
     prompt = (
         "You are the Supervisor of a business research team.\n"
-        f"Goal: {state['goal']}\n\nSpecialists you can use:\n{options}\n\n"
+        f"Goal: {state['goal']}\n\n{memory_part}Specialists you can use:\n{options}\n\n"
         "Pick the 2 or 3 specialists that matter most for this goal. For each, write "
         "2 short web search queries.\n"
         'Reply with JSON only, like: [{"agent": "market", "queries": ["...", "..."]}]'
@@ -69,12 +76,13 @@ def supervisor_node(state):
         team = [{"agent": a, "queries": [f"{state['goal']} {a}"]} for a in ["market", "suppliers", "pricing"]]
     for t in team:
         t["queries"] = t["queries"][:2]
-    return {"team": team, "sources": [], "rounds": 1}
+    return {"team": team, "sources": [], "rounds": 1, "memory_used": bool(known)}
 
 
 def approve_node(state):
     queries = [q for t in state["team"] for q in t["queries"]]
-    answer = interrupt({"queries": queries, "team": state["team"]})
+    answer = interrupt({"queries": queries, "team": state["team"],
+                        "memory_used": state.get("memory_used", False)})
     return {"approved": answer.strip().lower() in ["yes", "y"]}
 
 

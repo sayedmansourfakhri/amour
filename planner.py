@@ -5,10 +5,15 @@ load_dotenv()
 llm = get_llm()
 
 
-def make_plan(goal):
+def make_plan(goal, known=""):
+    memory_part = ""
+    if known:
+        memory_part = (f"What AMOUR already knows from past research:\n{known}\n"
+                       "Write queries that find NEW or UPDATED information, not what is already known.\n")
     prompt = (
         "You are a market research planner.\n"
         f"Goal: {goal}\n"
+        f"{memory_part}"
         "Write 4 short web search queries that would help reach this goal.\n"
         "Write one query per line. No numbers, no extra text."
     )

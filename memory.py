@@ -90,6 +90,43 @@ def mark_checked(watch_id):
     conn.close()
 
 
+# ---------- What changed (weekly updates) ----------
+
+def latest_report_for(goal):
+    setup()
+    conn = sqlite3.connect(DB_FILE)
+    row = conn.execute("SELECT report FROM research WHERE goal = ? ORDER BY id DESC LIMIT 1",
+                       (goal,)).fetchone()
+    conn.close()
+    return row[0] if row else ""
+
+
+def setup_changes():
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute("CREATE TABLE IF NOT EXISTS changes ("
+                 "id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT, summary TEXT, created_at TEXT)")
+    conn.commit()
+    conn.close()
+
+
+def add_change(goal, summary):
+    setup_changes()
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute("INSERT INTO changes (goal, summary, created_at) VALUES (?, ?, ?)",
+                 (goal, summary, datetime.now().strftime("%Y-%m-%d %H:%M")))
+    conn.commit()
+    conn.close()
+
+
+def list_changes(limit=5):
+    setup_changes()
+    conn = sqlite3.connect(DB_FILE)
+    rows = conn.execute("SELECT goal, summary, created_at FROM changes ORDER BY id DESC LIMIT ?",
+                        (limit,)).fetchall()
+    conn.close()
+    return rows
+
+
 if __name__ == "__main__":
     print("AMOUR's past research:")
     for rid, goal, when in list_research():

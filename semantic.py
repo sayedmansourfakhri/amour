@@ -47,6 +47,21 @@ def search_chunks(question, how_many=5):
     return [(doc, meta["goal"]) for doc, meta in zip(results["documents"][0], results["metadatas"][0])]
 
 
+def past_knowledge(goal, how_many=3):
+    """Short notes from earlier reports on similar goals, for the planner to build on."""
+    related = find_related(goal)
+    if not related:
+        return ""
+    ids = [rid for rid, _, _ in related]
+    chunks = get_chunks()
+    if chunks.count() == 0:
+        return ""
+    results = chunks.query(query_texts=[goal], n_results=min(how_many, chunks.count()),
+                           where={"research_id": {"$in": ids}})
+    return "\n".join(f"- (from '{meta['goal']}') {doc[:300]}"
+                     for doc, meta in zip(results["documents"][0], results["metadatas"][0]))
+
+
 def find_related(goal, how_many=3):
     collection = get_collection()
     if collection.count() == 0:

@@ -7,7 +7,7 @@ from planner import make_plan
 from searcher import run_searches
 from writer import remove_duplicates, write_report
 from memory import save_research
-from semantic import remember
+from semantic import remember, past_knowledge
 from critic import critique_and_improve
 from checker import filter_sources, MIN_GOOD_SOURCES
 
@@ -22,14 +22,20 @@ class ResearchState(TypedDict):
     rounds: int
     approved: bool
     critic_notes: list
+    memory_used: bool
 
 
 def plan_node(state):
-    return {"queries": make_plan(state["goal"]), "sources": [], "rounds": 0}
+    try:
+        known = past_knowledge(state["goal"])   # what we learned before (ChromaDB)
+    except Exception:
+        known = ""
+    return {"queries": make_plan(state["goal"], known), "sources": [], "rounds": 0,
+            "memory_used": bool(known)}
 
 
 def approve_node(state):
-    answer = interrupt({"queries": state["queries"]})
+    answer = interrupt({"queries": state["queries"], "memory_used": state.get("memory_used", False)})
     return {"approved": answer.strip().lower() in ["yes", "y"]}
 
 

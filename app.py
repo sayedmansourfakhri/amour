@@ -14,12 +14,21 @@ try:
 except Exception:
     pass   # running on your PC with .env, no secrets file
 
+from dotenv import load_dotenv
+load_dotenv()
+missing = [k for k in ["GOOGLE_API_KEY", "TAVILY_API_KEY"] if not os.getenv(k)]
+if missing:
+    st.error(f"Missing API key(s): {', '.join(missing)}. On your PC, check the .env file. "
+             "Online, add them in Manage app → Settings → Secrets.")
+    st.stop()
+
 from langgraph.types import Command
 from langgraph.checkpoint.memory import InMemorySaver
 
 import agent_graph
 import team_graph
-from memory import list_research, get_report, add_watch, list_watches
+import tool_graph
+from memory import list_research, get_report, add_watch, list_watches, list_changes
 from watcher import run_due_watches, is_due
 from logger import log
 from llm import is_limit_error, LIMIT_MESSAGE
@@ -40,6 +49,9 @@ STEP_LABELS = {
     "combine": "🧩 Combining the team's sections",
     "critic": "🧐 Critic reviewing and improving the report",
     "save": "💾 Saving to memory",
+    "agent": "🤖 Agent thinking",
+    "tools": "🛠️ Tool finished",
+    "finalize": "📝 Formatting citations",
 }
 AGENT_NAMES = {k: v.split(":")[0] for k, v in team_graph.SPECIALISTS.items()}
 
@@ -60,6 +72,7 @@ def get_agents():
     return {
         "single": agent_graph.builder.compile(checkpointer=InMemorySaver()),
         "team": team_graph.builder.compile(checkpointer=InMemorySaver()),
+        "tools": tool_graph.builder.compile(checkpointer=InMemorySaver()),
     }
 
 
@@ -82,6 +95,11 @@ def run_with_live_progress(agent, answer, config):
                 label = STEP_LABELS[step]
                 if step == "specialist" and data:
                     label = f"👤 {AGENT_NAMES[data['sections'][0]['agent']]} finished"
+                elif step == "agent" and data:
+                    calls = data["messages"][0].tool_calls
+                    label = ("🤖 Agent chose: " + ", ".join(
+                        f"{c['name']}({list(c['args'].values())[0]!s:.50})" for c in calls)
+                        if calls else "🤖 Agent decided it has enough and wrote the report")
                 elif data and "sources" in data:
                     label += f" ({len(data['sources'])} sources)"
                 seconds = round(time.time() - start, 1)
@@ -107,10 +125,11 @@ with research_tab:
                          placeholder="e.g. wholesale suppliers for phone cases in Pakistan")
     mode = st.radio(
         "Mode",
-        ["⚡ Single agent (about 3 Gemini calls)", "👥 Agent team (about 5 Gemini calls, deeper)"],
+        ["⚡ Single agent (about 3 Gemini calls)", "👥 Agent team (about 5 Gemini calls, deeper)",
+         "🛠️ Tool agent (AI picks its own tools, up to 6 calls)"],
         horizontal=True,
     )
-    mode_key = "team" if mode.startswith("👥") else "single"
+    mode_key = {"⚡": "single", "👥": "team", "🛠": "tools"}[mode[0]]
 
     # ----- Phase 1: plan -----
     if st.button("🧭 Make a plan", type="primary") and goal.strip():
@@ -143,7 +162,13 @@ with research_tab:
 
         with st.container(border=True):
             pending = st.session_state["pending"]
-            if "team" in pending:
+            if pending.get("memory_used"):
+                st.caption("🧠 The plan builds on what AMOUR learned in your past research.")
+            if "tools" in pending:
+                st.subheader("The Tool agent will decide its own steps")
+                st.write("Tools it may use: " + ", ".join(f"`{t}`" for t in pending["tools"]))
+                st.caption(f"At most {pending['max_steps']} Gemini calls. You'll see every choice live.")
+            elif "team" in pending:
                 st.subheader("The Supervisor picked this team")
                 cols = st.columns(len(pending["team"]))
                 for col, member in zip(cols, pending["team"]):
@@ -265,6 +290,14 @@ with st.sidebar:
             st.success(f"Re-checked {len(checked)} topic(s).")
         except Exception as e:
             show_error(e, "Watch check")
+
+    st.header("🔔 What changed")
+    changes = list_changes()
+    if not changes:
+        st.caption("Weekly checks will show changes here.")
+    for c_goal, summary, when in changes:
+        with st.expander(f"{c_goal} ({when})"):
+            st.markdown(summary)
 
     st.header("🗂️ Past research")
     for rid, past_goal, when in list_research():
