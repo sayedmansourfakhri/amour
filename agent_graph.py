@@ -8,6 +8,7 @@ from searcher import run_searches
 from writer import remove_duplicates, write_report
 from memory import save_research
 from semantic import remember
+from critic import critique_and_improve
 from checker import filter_sources, MIN_GOOD_SOURCES
 
 MAX_ROUNDS = 2
@@ -20,6 +21,7 @@ class ResearchState(TypedDict):
     report: str
     rounds: int
     approved: bool
+    critic_notes: list
 
 
 def plan_node(state):
@@ -62,6 +64,11 @@ def write_node(state):
     return {"report": write_report(state["goal"], state["sources"])}
 
 
+def critic_node(state):
+    report, notes = critique_and_improve(state["goal"], state["report"])
+    return {"report": report, "critic_notes": notes}
+
+
 def save_node(state):
     research_id = save_research(state["goal"], state["report"])
     try:
@@ -79,6 +86,7 @@ builder.add_node("search", search_node)
 builder.add_node("check", check_node)
 builder.add_node("replan", replan_node)
 builder.add_node("write", write_node)
+builder.add_node("critic", critic_node)
 builder.add_node("save", save_node)
 builder.add_edge(START, "plan")
 builder.add_edge("plan", "approve")
@@ -86,7 +94,8 @@ builder.add_conditional_edges("approve", after_approval, ["search", END])
 builder.add_edge("search", "check")
 builder.add_conditional_edges("check", decide_next, {"write": "write", "replan": "replan"})
 builder.add_edge("replan", "search")
-builder.add_edge("write", "save")
+builder.add_edge("write", "critic")
+builder.add_edge("critic", "save")
 builder.add_edge("save", END)
 amour = builder.compile(checkpointer=InMemorySaver())
 

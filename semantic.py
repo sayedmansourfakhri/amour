@@ -18,6 +18,33 @@ def remember(research_id, goal, report):
         documents=[goal],                      # we compare goals by meaning
         metadatas=[{"goal": goal, "research_id": research_id}],
     )
+    remember_chunks(research_id, goal, report)
+
+
+def get_chunks():
+    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    return client.get_or_create_collection("chunks")
+
+
+def remember_chunks(research_id, goal, report):
+    """Cut a report into paragraphs and store each one, so chat can find exact facts."""
+    body = report.split("Sources:")[0]
+    paragraphs = [p.strip() for p in body.split("\n") if len(p.strip()) > 40]
+    if not paragraphs:
+        return
+    get_chunks().upsert(
+        ids=[f"{research_id}-{i}" for i in range(len(paragraphs))],
+        documents=paragraphs,
+        metadatas=[{"goal": goal, "research_id": research_id} for _ in paragraphs],
+    )
+
+
+def search_chunks(question, how_many=5):
+    chunks = get_chunks()
+    if chunks.count() == 0:
+        return []
+    results = chunks.query(query_texts=[question], n_results=min(how_many, chunks.count()))
+    return [(doc, meta["goal"]) for doc, meta in zip(results["documents"][0], results["metadatas"][0])]
 
 
 def find_related(goal, how_many=3):
@@ -41,4 +68,4 @@ if __name__ == "__main__":
     conn.close()
     for rid, goal, report in rows:
         remember(rid, goal, report)
-    print(f"Added {len(rows)} past reports to AMOUR's smart memory.")
+    print(f"Added {len(rows)} past reports (and their paragraphs) to AMOUR's smart memory.")

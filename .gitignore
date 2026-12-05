@@ -8,3 +8,4 @@ API KEY GEMENI.txt
 .env.*
 
 amour.log
+.streamlit/secrets.toml

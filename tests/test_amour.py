@@ -62,3 +62,32 @@ def test_smart_memory_finds_similar_research(tmp_path):
     semantic.remember(2, "skincare content ideas for TikTok", "Morning routine videos ...")
     related = semantic.find_related("mobile covers wholesale Karachi")
     assert related[0][1] == "wholesale suppliers of phone cases in Pakistan"
+
+
+def test_team_renumbers_citations():
+    from team_graph import renumber
+    assert renumber("Demand is high [1, 2]. Prices [3].", 4) == "Demand is high [5, 6]. Prices [7]."
+
+
+def test_critic_keeps_sources_list_apart():
+    from critic import split_report
+    body, sources = split_report("Report text [1].\n\nSources:\n[1] A - https://a.com\n")
+    assert body == "Report text [1]."
+    assert "https://a.com" in sources
+
+
+def test_word_and_pdf_export():
+    from export import make_docx, make_pdf
+    report = "### Market\n* **Demand** is high [1].\n\nSources:\n[1] A - https://a.com\n"
+    sources = [{"title": "A", "url": "https://a.com"}]
+    assert make_docx("goal", report, sources)[:2] == b"PK"      # .docx files are zip files
+    assert make_pdf("goal", report, sources)[:4] == b"%PDF"
+
+
+def test_chat_finds_the_right_paragraph(tmp_path):
+    import semantic
+    semantic.CHROMA_PATH = str(tmp_path / "chroma")
+    semantic.remember_chunks(1, "phone cases", "Hall Road in Lahore has many mobile cover wholesalers.\n"
+                                              "TikTok morning skincare routines get the most views.")
+    best_text, best_goal = semantic.search_chunks("where are wholesale phone cover shops?", 1)[0]
+    assert "Hall Road" in best_text

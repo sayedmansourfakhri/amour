@@ -1,115 +1,274 @@
-import streamlit as st
+import os
+import time
+from urllib.parse import urlparse
 from uuid import uuid4
+
+import streamlit as st
+
+# On Streamlit Cloud the keys live in "Secrets"; copy them to environment variables
+# BEFORE importing the agent files (they read the keys when they load).
+try:
+    for key in ["GOOGLE_API_KEY", "TAVILY_API_KEY", "APP_PASSWORD"]:
+        if key in st.secrets:
+            os.environ[key] = st.secrets[key]
+except Exception:
+    pass   # running on your PC with .env, no secrets file
+
 from langgraph.types import Command
 from langgraph.checkpoint.memory import InMemorySaver
-from agent_graph import builder
+
+import agent_graph
+import team_graph
 from memory import list_research, get_report, add_watch, list_watches
 from watcher import run_due_watches, is_due
 from logger import log
 from llm import is_limit_error, LIMIT_MESSAGE
 from semantic import find_related
+from evaluate import cited_numbers
+from chat import ask
+from export import make_docx, make_pdf, make_chart
 
 FRIENDLY_ERROR = ("AMOUR hit a problem. Check your internet, or wait a minute "
                   "if you've used the free limit. Details are saved in amour.log.")
 
-st.set_page_config(page_title="AMOUR", page_icon="🔎")
+STEP_LABELS = {
+    "search": "🔎 Searching the web",
+    "check": "🛡️ Checking source quality",
+    "replan": "🔁 Not enough good sources, planning new searches",
+    "write": "✍️ Writing the report",
+    "specialist": "👤 Specialist finished",
+    "combine": "🧩 Combining the team's sections",
+    "critic": "🧐 Critic reviewing and improving the report",
+    "save": "💾 Saving to memory",
+}
+AGENT_NAMES = {k: v.split(":")[0] for k, v in team_graph.SPECIALISTS.items()}
+
+st.set_page_config(page_title="AMOUR", page_icon="🔎", layout="wide")
+
+# ---------------- Password (only if APP_PASSWORD is set, e.g. online) ----------------
+if os.getenv("APP_PASSWORD") and not st.session_state.get("unlocked"):
+    st.title("🔎 AMOUR")
+    pw = st.text_input("Password", type="password")
+    if pw == os.getenv("APP_PASSWORD"):
+        st.session_state["unlocked"] = True
+        st.rerun()
+    st.stop()
 
 
 @st.cache_resource
-def get_agent():
-    # Built once and kept while the app runs, so a paused plan isn't lost on reruns
-    return builder.compile(checkpointer=InMemorySaver())
+def get_agents():
+    return {
+        "single": agent_graph.builder.compile(checkpointer=InMemorySaver()),
+        "team": team_graph.builder.compile(checkpointer=InMemorySaver()),
+    }
 
 
-amour = get_agent()
+AGENTS = get_agents()
+
+
+def show_error(e, what):
+    log.error(f"{what} failed: {e}")
+    st.error(LIMIT_MESSAGE if is_limit_error(e) else FRIENDLY_ERROR)
+
+
+def run_with_live_progress(agent, answer, config):
+    trace = []
+    start = time.time()
+    with st.status("AMOUR is working...", expanded=True) as status:
+        for update in agent.stream(Command(resume=answer), config, stream_mode="updates"):
+            for step, data in update.items():
+                if step not in STEP_LABELS:
+                    continue
+                label = STEP_LABELS[step]
+                if step == "specialist" and data:
+                    label = f"👤 {AGENT_NAMES[data['sections'][0]['agent']]} finished"
+                elif data and "sources" in data:
+                    label += f" ({len(data['sources'])} sources)"
+                seconds = round(time.time() - start, 1)
+                st.write(f"{label} · {seconds}s")
+                trace.append((label, seconds))
+        status.update(label=f"Done in {round(time.time() - start)}s", state="complete",
+                      expanded=False)
+    final = agent.get_state(config).values
+    final["seconds"] = round(time.time() - start)
+    final["trace"] = trace
+    return final
+
+
+# ---------------- Header ----------------
 st.title("🔎 AMOUR")
-st.caption("Autonomous business and market research agent")
+st.caption("Autonomous multi-agent business research · plans, searches in parallel, checks "
+           "sources, writes, self-reviews and remembers")
 
-goal = st.text_input("What do you want to research?",
-                     placeholder="e.g. wholesale suppliers for phone cases in Pakistan")
+research_tab, chat_tab = st.tabs(["🔎 Research", "💬 Chat with your reports"])
 
-# Phase 1: make a plan, then pause for approval
-if st.button("Make a plan") and goal.strip():
-    st.session_state["config"] = {"configurable": {"thread_id": str(uuid4())}}
-    try:
-        with st.spinner("AMOUR is planning..."):
-            result = amour.invoke({"goal": goal}, st.session_state["config"])
-        st.session_state["pending"] = result["__interrupt__"][0].value["queries"]
-        st.session_state.pop("report", None)
-        log.info(f"Plan made for: {goal}")
-    except Exception as e:
-        log.error(f"Planning failed for '{goal}': {e}")
-        st.error(LIMIT_MESSAGE if is_limit_error(e) else FRIENDLY_ERROR)
+with research_tab:
+    goal = st.text_input("What do you want to research?",
+                         placeholder="e.g. wholesale suppliers for phone cases in Pakistan")
+    mode = st.radio(
+        "Mode",
+        ["⚡ Single agent (about 3 Gemini calls)", "👥 Agent team (about 5 Gemini calls, deeper)"],
+        horizontal=True,
+    )
+    mode_key = "team" if mode.startswith("👥") else "single"
 
-# Phase 2: you approve or cancel
-if "pending" in st.session_state:
-    try:
-        related = find_related(goal)
-    except Exception:
-        related = []
-    if related:
-        st.info("🧠 You researched something similar before:")
-        for rid, old_goal, distance in related:
-            if st.button(f"Open: {old_goal}", key=f"rel{rid}"):
-                st.session_state["report"] = get_report(rid)
-                del st.session_state["pending"]
-                st.rerun()
-    st.subheader("AMOUR wants to run these searches:")
-    for i, q in enumerate(st.session_state["pending"], start=1):
-        st.write(f"{i}. {q}")
-    col1, col2 = st.columns(2)
-    answer = None
-    if col1.button("✅ Approve"):
-        answer = "yes"
-    if col2.button("❌ Cancel"):
-        answer = "no"
-    if answer and not amour.get_state(st.session_state["config"]).next:
-        # The app restarted, so the paused plan is gone
-        del st.session_state["pending"]
-        st.warning("That plan expired because the app restarted. Click Make a plan again.")
-        answer = None
-    if answer:
+    # ----- Phase 1: plan -----
+    if st.button("🧭 Make a plan", type="primary") and goal.strip():
+        st.session_state["config"] = {"configurable": {"thread_id": str(uuid4())}}
+        st.session_state["mode"] = mode_key
         try:
-            with st.spinner("AMOUR is searching, checking and writing..."):
-                result = amour.invoke(Command(resume=answer), st.session_state["config"])
+            with st.spinner("AMOUR is planning..." if mode_key == "single"
+                            else "The Supervisor is choosing specialists..."):
+                result = AGENTS[mode_key].invoke({"goal": goal}, st.session_state["config"])
+            st.session_state["pending"] = result["__interrupt__"][0].value
+            st.session_state.pop("result", None)
+            st.session_state.pop("report", None)
         except Exception as e:
-            log.error(f"Research failed for '{goal}': {e}")
-            del st.session_state["pending"]
-            st.error(LIMIT_MESSAGE if is_limit_error(e) else FRIENDLY_ERROR)
-            st.stop()
-        del st.session_state["pending"]
-        st.session_state["report"] = result.get(
-            "report", "Research cancelled. No searches were used.")
-        if answer == "yes":
-            st.session_state["last_goal"] = goal
-        st.rerun()
+            show_error(e, f"Planning for '{goal}'")
 
+    # ----- Phase 2: approve -----
+    if "pending" in st.session_state:
+        agent = AGENTS[st.session_state["mode"]]
+        try:
+            related = find_related(goal)
+        except Exception:
+            related = []
+        if related:
+            st.info("🧠 You researched something similar before:")
+            for rid, old_goal, distance in related:
+                if st.button(f"Open: {old_goal}", key=f"rel{rid}"):
+                    st.session_state["report"] = get_report(rid)
+                    del st.session_state["pending"]
+                    st.rerun()
+
+        with st.container(border=True):
+            pending = st.session_state["pending"]
+            if "team" in pending:
+                st.subheader("The Supervisor picked this team")
+                cols = st.columns(len(pending["team"]))
+                for col, member in zip(cols, pending["team"]):
+                    with col.container(border=True):
+                        st.markdown(f"**👤 {AGENT_NAMES[member['agent']]}**")
+                        for q in member["queries"]:
+                            st.caption(f"🔎 {q}")
+            else:
+                st.subheader("AMOUR wants to run these searches")
+                for i, q in enumerate(pending["queries"], start=1):
+                    st.write(f"**{i}.** {q}")
+            c1, c2, _ = st.columns([1, 1, 4])
+            answer = None
+            if c1.button("✅ Approve", type="primary"):
+                answer = "yes"
+            if c2.button("❌ Cancel"):
+                answer = "no"
+
+        if answer and not agent.get_state(st.session_state["config"]).next:
+            del st.session_state["pending"]
+            st.warning("That plan expired because the app restarted. Click Make a plan again.")
+            answer = None
+        if answer:
+            try:
+                final = run_with_live_progress(agent, answer, st.session_state["config"])
+            except Exception as e:
+                del st.session_state["pending"]
+                show_error(e, f"Research for '{goal}'")
+                st.stop()
+            del st.session_state["pending"]
+            if answer == "yes":
+                st.session_state["result"] = final
+                st.session_state["last_goal"] = goal
+            else:
+                st.session_state["report"] = "Research cancelled. No searches were used."
+            st.rerun()
+
+    # ----- Results -----
+    if "result" in st.session_state:
+        r = st.session_state["result"]
+        report, sources = r["report"], r["sources"]
+        body = report.split("Sources:")[0]
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Good sources", len(sources))
+        m2.metric("Sources cited", f"{len(cited_numbers(report))}/{len(sources)}")
+        m3.metric("Agents used", len(r.get("team", [])) or 1)
+        m4.metric("Time", f"{r['seconds']}s")
+
+        t1, t2, t3, t4 = st.tabs(["📄 Report", "🔗 Sources", "📊 Chart", "🧭 How AMOUR worked"])
+        with t1:
+            if r.get("critic_notes"):
+                with st.expander("🧐 What the Critic improved"):
+                    for note in r["critic_notes"]:
+                        st.write(f"• {note}")
+            st.markdown(body.replace("\n", "  \n"))
+            d1, d2, d3, d4 = st.columns(4)
+            g = st.session_state["last_goal"]
+            d1.download_button("⬇️ Word (.docx)", make_docx(g, report, sources),
+                               file_name="amour_report.docx")
+            d2.download_button("⬇️ PDF", make_pdf(g, report, sources), file_name="amour_report.pdf")
+            d3.download_button("⬇️ Markdown", report, file_name="amour_report.md")
+            if d4.button("👀 Watch weekly"):
+                add_watch(g)
+                st.success("Added. AMOUR will re-check it every 7 days.")
+        with t2:
+            cols = st.columns(2)
+            for i, s in enumerate(sources, start=1):
+                with cols[(i - 1) % 2].container(border=True):
+                    st.markdown(f"**[{i}] {s['title']}**")
+                    st.caption(urlparse(s["url"]).netloc.replace("www.", ""))
+                    st.write(s["content"][:200] + "...")
+                    st.markdown(f"[Open source ↗]({s['url']})")
+        with t3:
+            st.image(make_chart(report, sources))
+        with t4:
+            st.write("Each step the agents took, with the time since you clicked Approve:")
+            for label, seconds in r["trace"]:
+                st.write(f"• {label} · {seconds}s")
+
+    elif "report" in st.session_state:
+        st.markdown(st.session_state["report"].replace("\n", "  \n"))
+
+# ---------------- Chat (RAG) ----------------
+with chat_tab:
+    st.caption("Ask questions about everything AMOUR has researched before. "
+               "Each question uses 1 Gemini call.")
+    if "chat" not in st.session_state:
+        st.session_state["chat"] = []
+    for role, text in st.session_state["chat"]:
+        st.chat_message(role).markdown(text)
+    question = st.text_input("Your question", placeholder="e.g. Which suppliers are in Lahore?",
+                             key="chat_q")
+    if st.button("💬 Ask") and question.strip():
+        try:
+            with st.spinner("Searching your reports..."):
+                answer, excerpts = ask(question)
+            if excerpts:
+                answer += "\n\n---\n*Excerpts used:*\n\n" + "\n\n".join(
+                    f"**[E{i}]** *({g})* {t}" for i, (t, g) in enumerate(excerpts, start=1))
+            st.session_state["chat"] += [("user", question), ("assistant", answer)]
+            st.rerun()
+        except Exception as e:
+            show_error(e, "Chat")
+
+# ---------------- Sidebar ----------------
 with st.sidebar:
-    st.header("Watched topics")
+    st.header("👀 Watched topics")
     watches = list_watches()
     if not watches:
         st.caption("Nothing watched yet.")
     for wid, w_goal, last in watches:
         status = "due" if is_due(last) else f"checked {last}"
-        st.write(f"👀 {w_goal} ({status})")
+        st.write(f"• {w_goal} ({status})")
     if watches and st.button("Run due checks now"):
         try:
             with st.spinner("Re-checking watched topics..."):
                 checked = run_due_watches()
             st.success(f"Re-checked {len(checked)} topic(s).")
         except Exception as e:
-            log.error(f"Watch check failed: {e}")
-            st.error(LIMIT_MESSAGE if is_limit_error(e) else FRIENDLY_ERROR)
+            show_error(e, "Watch check")
 
-    st.header("Past research")
+    st.header("🗂️ Past research")
     for rid, past_goal, when in list_research():
         if st.button(f"{past_goal} ({when})", key=f"r{rid}"):
             st.session_state["report"] = get_report(rid)
+            st.session_state.pop("result", None)
             st.session_state.pop("last_goal", None)
-
-if "report" in st.session_state:
-    st.markdown(st.session_state["report"].replace("\n", "  \n"))
-    if "last_goal" in st.session_state:
-        if st.button("👀 Watch this topic weekly"):
-            add_watch(st.session_state["last_goal"])
-            st.success("Added. AMOUR will re-check it every 7 days.")
