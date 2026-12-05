@@ -28,8 +28,11 @@ def write_report(goal, sources):
         "You are AMOUR, a business research assistant.\n"
         f"Goal: {goal}\n\n"
         f"Sources:\n{numbered}"
-        "Write a short report (under 300 words) that answers the goal.\n"
+        "Write a report (300 to 450 words) that answers the goal.\n"
         "Use ONLY the sources above. After every fact, add its number like [2].\n"
+        "Use as many DIFFERENT sources as you can: every source that has a "
+        "useful fact should be cited at least once.\n"
+        "When two sources agree, cite both, like [2, 5].\n"
         "End with 3 clear recommendations."
     )
     reply = llm.invoke(prompt)
