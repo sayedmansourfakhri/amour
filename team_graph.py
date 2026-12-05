@@ -16,6 +16,7 @@ from writer import remove_duplicates
 from checker import filter_sources
 from critic import critique_and_improve
 from memory import save_research
+from prices import record_prices
 from semantic import remember, past_knowledge
 
 llm = get_llm()
@@ -137,6 +138,7 @@ def critic_node(state):
 
 def save_node(state):
     research_id = save_research(state["goal"], state["report"])
+    record_prices(research_id, state["goal"], state["report"])   # for the price tracker
     try:
         remember(research_id, state["goal"], state["report"])
     except Exception as e:

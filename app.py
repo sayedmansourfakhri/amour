@@ -36,6 +36,10 @@ from semantic import find_related
 from evaluate import cited_numbers
 from chat import ask
 from export import make_docx, make_pdf, make_chart
+from factcheck import check_report, confidence_label
+from translate import to_urdu
+from prices import goals_with_prices, price_history, latest_prices
+import pandas as pd
 
 FRIENDLY_ERROR = ("AMOUR hit a problem. Check your internet, or wait a minute "
                   "if you've used the free limit. Details are saved in amour.log.")
@@ -108,6 +112,13 @@ def run_with_live_progress(agent, answer, config):
         status.update(label=f"Done in {round(time.time() - start)}s", state="complete",
                       expanded=False)
     final = agent.get_state(config).values
+    if final.get("report"):
+        with st.spinner("✅ Fact-checking every claim (runs on your PC, no Gemini calls)..."):
+            final["factcheck"] = check_report(final["report"], final["sources"])
+        final["display"] = final["report"]
+        if st.session_state.get("language") == "اردو Urdu":
+            with st.spinner("Translating to Urdu (1 Gemini call)..."):
+                final["display"] = to_urdu(final["report"])
     final["seconds"] = round(time.time() - start)
     final["trace"] = trace
     return final
@@ -118,7 +129,8 @@ st.title("🔎 AMOUR")
 st.caption("Autonomous multi-agent business research · plans, searches in parallel, checks "
            "sources, writes, self-reviews and remembers")
 
-research_tab, chat_tab = st.tabs(["🔎 Research", "💬 Chat with your reports"])
+research_tab, chat_tab, price_tab = st.tabs(["🔎 Research", "💬 Chat with your reports",
+                                             "📈 Price tracker"])
 
 with research_tab:
     goal = st.text_input("What do you want to research?",
@@ -130,6 +142,8 @@ with research_tab:
         horizontal=True,
     )
     mode_key = {"⚡": "single", "👥": "team", "🛠": "tools"}[mode[0]]
+    st.radio("Report language", ["English", "اردو Urdu"], horizontal=True, key="language",
+             help="AMOUR researches and fact-checks in English, then translates (1 extra Gemini call).")
 
     # ----- Phase 1: plan -----
     if st.button("🧭 Make a plan", type="primary") and goal.strip():
@@ -210,27 +224,39 @@ with research_tab:
     if "result" in st.session_state:
         r = st.session_state["result"]
         report, sources = r["report"], r["sources"]
-        body = report.split("Sources:")[0]
+        display = r.get("display", report)
+        urdu = display != report
+        body = display.split("Sources:")[0]
+        fc = r.get("factcheck", {"claims": [], "confidence": None})
 
-        m1, m2, m3, m4 = st.columns(4)
+        m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric("Good sources", len(sources))
         m2.metric("Sources cited", f"{len(cited_numbers(report))}/{len(sources)}")
-        m3.metric("Agents used", len(r.get("team", [])) or 1)
-        m4.metric("Time", f"{r['seconds']}s")
+        m3.metric("Fact-check confidence",
+                  f"{fc['confidence']}%" if fc["confidence"] is not None else "n/a",
+                  confidence_label(fc["confidence"]), delta_color="off")
+        m4.metric("Agents used", len(r.get("team", [])) or 1)
+        m5.metric("Time", f"{r['seconds']}s")
 
-        t1, t2, t3, t4 = st.tabs(["📄 Report", "🔗 Sources", "📊 Chart", "🧭 How AMOUR worked"])
+        t1, t2, t5, t3, t4 = st.tabs(["📄 Report", "🔗 Sources", "✅ Fact-check", "📊 Chart",
+                                      "🧭 How AMOUR worked"])
         with t1:
             if r.get("critic_notes"):
                 with st.expander("🧐 What the Critic improved"):
                     for note in r["critic_notes"]:
                         st.write(f"• {note}")
-            st.markdown(body.replace("\n", "  \n"))
+            if urdu:
+                st.markdown(f'<div dir="rtl" style="text-align:right;font-size:1.15em">\n\n'
+                            f'{body}\n\n</div>', unsafe_allow_html=True)
+            else:
+                st.markdown(body.replace("\n", "  \n"))
             d1, d2, d3, d4 = st.columns(4)
             g = st.session_state["last_goal"]
-            d1.download_button("⬇️ Word (.docx)", make_docx(g, report, sources),
+            d1.download_button("⬇️ Word (.docx)", make_docx(g, display, sources),
                                file_name="amour_report.docx")
-            d2.download_button("⬇️ PDF", make_pdf(g, report, sources), file_name="amour_report.pdf")
-            d3.download_button("⬇️ Markdown", report, file_name="amour_report.md")
+            d2.download_button("⬇️ PDF" + (" (English)" if urdu else ""), make_pdf(g, report, sources),
+                               file_name="amour_report.pdf")
+            d3.download_button("⬇️ Markdown", display, file_name="amour_report.md")
             if d4.button("👀 Watch weekly"):
                 add_watch(g)
                 st.success("Added. AMOUR will re-check it every 7 days.")
@@ -242,6 +268,17 @@ with research_tab:
                     st.caption(urlparse(s["url"]).netloc.replace("www.", ""))
                     st.write(s["content"][:200] + "...")
                     st.markdown(f"[Open source ↗]({s['url']})")
+        with t5:
+            st.write("Each cited sentence was compared with the text of the source it cites, "
+                     "using a local meaning model. Numbers in a claim must also appear in the source.")
+            for c in fc["claims"]:
+                icon = "✅" if c["supported"] else ("⚠️" if c["source"] else "❔")
+                with st.expander(f"{icon} {c['claim'][:110]}  ·  match {c['score']}"):
+                    if c["source"]:
+                        st.caption(f"Closest text in source [{c['source']}]:")
+                        st.write(c["evidence"])
+                    else:
+                        st.caption("No source text available to check this claim.")
         with t3:
             st.image(make_chart(report, sources))
         with t4:
@@ -273,6 +310,28 @@ with chat_tab:
             st.rerun()
         except Exception as e:
             show_error(e, "Chat")
+
+# ---------------- Price tracker ----------------
+with price_tab:
+    st.caption("AMOUR saves every price it finds in a report. Watch a topic weekly to build a "
+               "price history over time. (No Gemini calls.)")
+    goals = goals_with_prices()
+    if not goals:
+        st.info("No prices found yet. Research something with prices, e.g. "
+                "'phone case wholesale prices in Pakistan'.")
+    else:
+        chosen = st.selectbox("Topic", goals)
+        currency = st.radio("Currency", ["PKR", "USD"], horizontal=True)
+        history = price_history(chosen, currency)
+        if history:
+            df = pd.DataFrame(history).set_index("date")
+            st.line_chart(df, y=["lowest", "typical", "highest"])
+            st.caption(f"{len(history)} research run(s). 'Typical' is the median price found in each run.")
+        else:
+            st.caption(f"No {currency} prices for this topic.")
+        st.subheader("Prices found in the latest report")
+        st.dataframe(pd.DataFrame(latest_prices(chosen), columns=["Item", "Price", "Currency", "Found"]),
+                     hide_index=True)
 
 # ---------------- Sidebar ----------------
 with st.sidebar:

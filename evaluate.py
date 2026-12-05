@@ -5,6 +5,7 @@ from uuid import uuid4
 from langgraph.types import Command
 from agent_graph import amour
 from checker import is_weak
+from factcheck import check_report
 from llm import is_limit_error, LIMIT_MESSAGE
 
 DEMOS = {
@@ -41,6 +42,7 @@ def run_demo(goal):
         "weak sources left": sum(is_weak(s["url"]) for s in sources),
         "sources cited": f"{len(cited)}/{len(sources)}",
         "citations in text": len(re.findall(r"\[[\d,\s]+\]", result["report"].split("Sources:")[0])),
+        "fact-check confidence": f"{check_report(result['report'], sources)['confidence']}%",
     }
 
 

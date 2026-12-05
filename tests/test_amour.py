@@ -123,3 +123,29 @@ def test_planner_gets_past_knowledge(tmp_path):
     known = semantic.past_knowledge("phone case wholesalers in Lahore")
     assert "Hall Road" in known
     assert semantic.past_knowledge("solar panels in Germany") == ""
+
+
+def test_prices_are_found_in_text():
+    from prices import find_prices
+    found = find_prices("* Silicone cases cost Rs 450 per piece [1].\nBudget 2 lakh rupees.\nFee is $3.22.")
+    assert [(p["amount"], p["currency"]) for p in found] == [(450, "PKR"), (200000, "PKR"), (3.22, "USD")]
+    assert found[0]["item"] == "Silicone cases cost"
+
+
+def test_price_history_over_time(tmp_path):
+    import memory, prices
+    memory.DB_FILE = str(tmp_path / "test.db")
+    prices.record_prices(1, "phone cases", "Cases Rs 400. Covers Rs 600.", when="2026-12-01 10:00")
+    prices.record_prices(2, "phone cases", "Cases Rs 500. Covers Rs 700.", when="2026-12-08 10:00")
+    history = prices.price_history("phone cases")
+    assert [h["typical"] for h in history] == [500, 600]
+
+
+def test_fact_checker_spots_unsupported_claim():
+    from factcheck import check_report
+    report = ("Silicone cases sell for Rs 450 per piece on Hall Road [1].\n"
+              "Solar panels are the best product to import [1].\n\nSources:\n")
+    sources = [{"content": "Wholesale silicone phone cases sell for Rs 450 per piece on Hall Road, Lahore."}]
+    result = check_report(report, sources)
+    assert [c["supported"] for c in result["claims"]] == [True, False]
+    assert result["confidence"] == 50

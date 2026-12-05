@@ -15,6 +15,7 @@ from llm import get_llm
 from tools import TOOLS
 from checker import is_weak
 from memory import save_research
+from prices import record_prices
 from semantic import remember, past_knowledge
 
 MAX_STEPS = 6          # at most 6 Gemini calls, to protect the free quota
@@ -75,11 +76,12 @@ def use_tool_or_finish(state):
 def finalize_node(state):
     """Turn [URL] citations into [1], [2] ... and build the Sources list."""
     text = state["messages"][-1].text
-    titles = {}
+    titles, texts = {}, {}
     for m in state["messages"]:
         if m.type == "tool":
-            for url, title in re.findall(r"URL: (\S+)\nTITLE: (.*)", m.text):
+            for url, title, body in re.findall(r"URL: (\S+)\nTITLE: (.*)\nTEXT: ([\s\S]*?)(?=\n\nURL: |\Z)", m.text):
                 titles.setdefault(url, title)
+                texts[url] = texts.get(url, "") + " " + body   # kept for the fact-checker
     order = []
 
     def to_number(match):
@@ -91,7 +93,7 @@ def finalize_node(state):
         return f"[{order.index(url) + 1}]"
 
     body = re.sub(r"\[(https?://[^\]\s]+)\]", to_number, text)
-    sources = [{"title": titles.get(u, u), "url": u, "content": ""} for u in order]
+    sources = [{"title": titles.get(u, u), "url": u, "content": texts.get(u, "").strip()} for u in order]
     report = body + "\n\nSources:\n" + "".join(
         f"[{i}] {s['title']} - {s['url']}\n" for i, s in enumerate(sources, start=1))
     return {"report": report, "sources": sources}
@@ -99,6 +101,7 @@ def finalize_node(state):
 
 def save_node(state):
     research_id = save_research(state["goal"], state["report"])
+    record_prices(research_id, state["goal"], state["report"])   # for the price tracker
     try:
         remember(research_id, state["goal"], state["report"])
     except Exception as e:

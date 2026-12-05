@@ -7,6 +7,7 @@ from planner import make_plan
 from searcher import run_searches
 from writer import remove_duplicates, write_report
 from memory import save_research
+from prices import record_prices
 from semantic import remember, past_knowledge
 from critic import critique_and_improve
 from checker import filter_sources, MIN_GOOD_SOURCES
@@ -77,6 +78,7 @@ def critic_node(state):
 
 def save_node(state):
     research_id = save_research(state["goal"], state["report"])
+    record_prices(research_id, state["goal"], state["report"])   # for the price tracker
     try:
         remember(research_id, state["goal"], state["report"])
     except Exception as e:
