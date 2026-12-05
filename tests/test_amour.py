@@ -1,0 +1,54 @@
+# Tests for AMOUR. They use NO internet and NO API calls, so they are free and fast.
+from datetime import datetime, timedelta
+
+import memory
+from checker import is_weak, filter_sources
+from writer import remove_duplicates, write_report
+from watcher import is_due
+from agent_graph import decide_next
+
+
+def test_weak_sites_are_detected():
+    assert is_weak("https://www.facebook.com/somepage")
+    assert not is_weak("https://www.saddar.com.pk/blog")
+
+
+def test_checker_removes_social_media():
+    sources = [{"url": "https://instagram.com/a"}, {"url": "https://ibisworld.com/b"}]
+    assert filter_sources(sources) == [{"url": "https://ibisworld.com/b"}]
+
+
+def test_duplicates_are_removed():
+    sources = [{"url": "https://a.com"}, {"url": "https://a.com"}, {"url": "https://b.com"}]
+    assert len(remove_duplicates(sources)) == 2
+
+
+def test_no_sources_gives_clear_message():
+    assert "could not find" in write_report("anything", [])
+
+
+def test_agent_searches_again_when_sources_are_few():
+    assert decide_next({"sources": [1, 2], "rounds": 1}) == "replan"
+
+
+def test_agent_stops_after_max_rounds():
+    assert decide_next({"sources": [1, 2], "rounds": 2}) == "write"
+
+
+def test_agent_writes_when_enough_sources():
+    assert decide_next({"sources": list(range(6)), "rounds": 1}) == "write"
+
+
+def test_watch_is_due_after_7_days():
+    old = (datetime.now() - timedelta(days=8)).strftime("%Y-%m-%d %H:%M")
+    new = datetime.now().strftime("%Y-%m-%d %H:%M")
+    assert is_due(old)
+    assert not is_due(new)
+
+
+def test_memory_saves_and_reads(tmp_path):
+    memory.DB_FILE = str(tmp_path / "test.db")   # a temporary database, not your real one
+    memory.save_research("test goal", "test report")
+    rows = memory.list_research()
+    assert rows[0][1] == "test goal"
+    assert memory.get_report(rows[0][0]) == "test report"

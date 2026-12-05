@@ -46,6 +46,48 @@ def get_report(research_id):
     return row[0] if row else "No research with that number."
 
 
+# ---------- Watch list (weekly re-checks) ----------
+
+def setup_watch():
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS watch ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "goal TEXT UNIQUE, last_checked TEXT)"
+    )
+    conn.commit()
+    conn.close()
+
+
+def add_watch(goal):
+    setup_watch()
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute(
+        "INSERT OR IGNORE INTO watch (goal, last_checked) VALUES (?, ?)",
+        (goal, datetime.now().strftime("%Y-%m-%d %H:%M")),
+    )
+    conn.commit()
+    conn.close()
+
+
+def list_watches():
+    setup_watch()
+    conn = sqlite3.connect(DB_FILE)
+    rows = conn.execute("SELECT id, goal, last_checked FROM watch").fetchall()
+    conn.close()
+    return rows
+
+
+def mark_checked(watch_id):
+    conn = sqlite3.connect(DB_FILE)
+    conn.execute(
+        "UPDATE watch SET last_checked = ? WHERE id = ?",
+        (datetime.now().strftime("%Y-%m-%d %H:%M"), watch_id),
+    )
+    conn.commit()
+    conn.close()
+
+
 if __name__ == "__main__":
     print("AMOUR's past research:")
     for rid, goal, when in list_research():

@@ -1,5 +1,8 @@
 from typing import TypedDict
 from langgraph.graph import StateGraph, START, END
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import interrupt, Command
+from uuid import uuid4
 from planner import make_plan
 from searcher import run_searches
 from writer import remove_duplicates, write_report
@@ -15,10 +18,20 @@ class ResearchState(TypedDict):
     sources: list
     report: str
     rounds: int
+    approved: bool
 
 
 def plan_node(state):
     return {"queries": make_plan(state["goal"]), "sources": [], "rounds": 0}
+
+
+def approve_node(state):
+    answer = interrupt({"queries": state["queries"]})
+    return {"approved": answer.strip().lower() in ["yes", "y"]}
+
+
+def after_approval(state):
+    return "search" if state["approved"] else END
 
 
 def search_node(state):
@@ -56,21 +69,31 @@ def save_node(state):
 
 builder = StateGraph(ResearchState)
 builder.add_node("plan", plan_node)
+builder.add_node("approve", approve_node)
 builder.add_node("search", search_node)
 builder.add_node("check", check_node)
 builder.add_node("replan", replan_node)
 builder.add_node("write", write_node)
 builder.add_node("save", save_node)
 builder.add_edge(START, "plan")
-builder.add_edge("plan", "search")
+builder.add_edge("plan", "approve")
+builder.add_conditional_edges("approve", after_approval, ["search", END])
 builder.add_edge("search", "check")
 builder.add_conditional_edges("check", decide_next, {"write": "write", "replan": "replan"})
 builder.add_edge("replan", "search")
 builder.add_edge("write", "save")
 builder.add_edge("save", END)
-amour = builder.compile()
+amour = builder.compile(checkpointer=InMemorySaver())
 
 if __name__ == "__main__":
     goal = input("What do you want to research? ")
-    result = amour.invoke({"goal": goal})
-    print("\n" + result["report"])
+    config = {"configurable": {"thread_id": str(uuid4())}}
+    result = amour.invoke({"goal": goal}, config)
+
+    print("\nAMOUR wants to run these searches:")
+    for i, q in enumerate(result["__interrupt__"][0].value["queries"], start=1):
+        print(f"{i}. {q}")
+    answer = input("\nApprove? (yes/no) ")
+
+    result = amour.invoke(Command(resume=answer), config)
+    print("\n" + result.get("report", "Research cancelled. No searches were used."))

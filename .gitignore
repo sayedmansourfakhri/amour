@@ -6,3 +6,5 @@ chroma_db/
 API KEY GEMENI.txt
 *.key
 .env.*
+
+amour.log

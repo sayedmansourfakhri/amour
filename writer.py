@@ -18,6 +18,8 @@ def remove_duplicates(sources):
 
 
 def write_report(goal, sources):
+    if not sources:
+        return "AMOUR could not find any usable sources. Try a clearer or broader goal."
     numbered = ""
     for i, s in enumerate(sources, start=1):
         numbered += f"[{i}] {s['title']}\n{s['content'][:800]}\n\n"
