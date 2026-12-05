@@ -5,6 +5,7 @@ from uuid import uuid4
 from langgraph.types import Command
 from agent_graph import amour
 from checker import is_weak
+from llm import is_limit_error, LIMIT_MESSAGE
 
 DEMOS = {
     "Amazon product research":
@@ -47,7 +48,16 @@ if __name__ == "__main__":
     rows = []
     for name, goal in DEMOS.items():
         print(f"\n=== {name} ===")
-        rows.append((name, run_demo(goal)))
+        try:
+            rows.append((name, run_demo(goal)))
+        except Exception as e:
+            if is_limit_error(e):
+                print(LIMIT_MESSAGE)
+                break
+            print(f"This task failed: {e}")
+
+    if not rows:
+        raise SystemExit("No tasks finished, so there is no table this time.")
 
     headers = list(rows[0][1].keys())
     table = "| Task | " + " | ".join(headers) + " |\n"

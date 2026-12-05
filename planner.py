@@ -1,8 +1,8 @@
 from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI
+from llm import get_llm
 
 load_dotenv()
-llm = ChatGoogleGenerativeAI(model="gemini-3.8-flash")
+llm = get_llm()
 
 
 def make_plan(goal):

@@ -6,6 +6,7 @@ from agent_graph import builder
 from memory import list_research, get_report, add_watch, list_watches
 from watcher import run_due_watches, is_due
 from logger import log
+from llm import is_limit_error, LIMIT_MESSAGE
 
 FRIENDLY_ERROR = ("AMOUR hit a problem. Check your internet, or wait a minute "
                   "if you've used the free limit. Details are saved in amour.log.")
@@ -37,7 +38,7 @@ if st.button("Make a plan") and goal.strip():
         log.info(f"Plan made for: {goal}")
     except Exception as e:
         log.error(f"Planning failed for '{goal}': {e}")
-        st.error(FRIENDLY_ERROR)
+        st.error(LIMIT_MESSAGE if is_limit_error(e) else FRIENDLY_ERROR)
 
 # Phase 2: you approve or cancel
 if "pending" in st.session_state:
@@ -62,7 +63,7 @@ if "pending" in st.session_state:
         except Exception as e:
             log.error(f"Research failed for '{goal}': {e}")
             del st.session_state["pending"]
-            st.error(FRIENDLY_ERROR)
+            st.error(LIMIT_MESSAGE if is_limit_error(e) else FRIENDLY_ERROR)
             st.stop()
         del st.session_state["pending"]
         st.session_state["report"] = result.get(
@@ -80,9 +81,13 @@ with st.sidebar:
         status = "due" if is_due(last) else f"checked {last}"
         st.write(f"👀 {w_goal} ({status})")
     if watches and st.button("Run due checks now"):
-        with st.spinner("Re-checking watched topics..."):
-            checked = run_due_watches()
-        st.success(f"Re-checked {len(checked)} topic(s).")
+        try:
+            with st.spinner("Re-checking watched topics..."):
+                checked = run_due_watches()
+            st.success(f"Re-checked {len(checked)} topic(s).")
+        except Exception as e:
+            log.error(f"Watch check failed: {e}")
+            st.error(LIMIT_MESSAGE if is_limit_error(e) else FRIENDLY_ERROR)
 
     st.header("Past research")
     for rid, past_goal, when in list_research():
