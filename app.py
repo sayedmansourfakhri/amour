@@ -40,6 +40,7 @@ from factcheck import check_report, confidence_label
 from translate import to_urdu
 from prices import goals_with_prices, price_history, latest_prices
 import pandas as pd
+import ui
 
 FRIENDLY_ERROR = ("AMOUR hit a problem. Check your internet, or wait a minute "
                   "if you've used the free limit. Details are saved in amour.log.")
@@ -60,6 +61,7 @@ STEP_LABELS = {
 AGENT_NAMES = {k: v.split(":")[0] for k, v in team_graph.SPECIALISTS.items()}
 
 st.set_page_config(page_title="AMOUR", page_icon="🔎", layout="wide")
+ui.apply_theme()
 
 # ---------------- Password (only if APP_PASSWORD is set, e.g. online) ----------------
 if os.getenv("APP_PASSWORD") and not st.session_state.get("unlocked"):
@@ -125,9 +127,7 @@ def run_with_live_progress(agent, answer, config):
 
 
 # ---------------- Header ----------------
-st.title("🔎 AMOUR")
-st.caption("Autonomous multi-agent business research · plans, searches in parallel, checks "
-           "sources, writes, self-reviews and remembers")
+ui.hero()
 
 research_tab, chat_tab, price_tab = st.tabs(["🔎 Research", "💬 Chat with your reports",
                                              "📈 Price tracker"])
@@ -263,14 +263,12 @@ with research_tab:
         with t2:
             cols = st.columns(2)
             for i, s in enumerate(sources, start=1):
-                with cols[(i - 1) % 2].container(border=True):
-                    st.markdown(f"**[{i}] {s['title']}**")
-                    st.caption(urlparse(s["url"]).netloc.replace("www.", ""))
-                    st.write(s["content"][:200] + "...")
-                    st.markdown(f"[Open source ↗]({s['url']})")
+                with cols[(i - 1) % 2]:
+                    ui.source_card(i, s)
         with t5:
             st.write("Each cited sentence was compared with the text of the source it cites, "
                      "using a local meaning model. Numbers in a claim must also appear in the source.")
+            ui.confidence_gauge(fc["claims"], fc["confidence"], confidence_label(fc["confidence"]))
             for c in fc["claims"]:
                 icon = "✅" if c["supported"] else ("⚠️" if c["source"] else "❔")
                 with st.expander(f"{icon} {c['claim'][:110]}  ·  match {c['score']}"):
@@ -280,14 +278,15 @@ with research_tab:
                     else:
                         st.caption("No source text available to check this claim.")
         with t3:
-            st.image(make_chart(report, sources))
+            ui.citation_chart(report, sources)
         with t4:
             st.write("Each step the agents took, with the time since you clicked Approve:")
-            for label, seconds in r["trace"]:
-                st.write(f"• {label} · {seconds}s")
+            ui.steps_timeline(r["trace"])
 
     elif "report" in st.session_state:
         st.markdown(st.session_state["report"].replace("\n", "  \n"))
+    elif "pending" not in st.session_state:
+        ui.welcome()
 
 # ---------------- Chat (RAG) ----------------
 with chat_tab:
@@ -324,8 +323,7 @@ with price_tab:
         currency = st.radio("Currency", ["PKR", "USD"], horizontal=True)
         history = price_history(chosen, currency)
         if history:
-            df = pd.DataFrame(history).set_index("date")
-            st.line_chart(df, y=["lowest", "typical", "highest"])
+            ui.price_chart(history, currency)
             st.caption(f"{len(history)} research run(s). 'Typical' is the median price found in each run.")
         else:
             st.caption(f"No {currency} prices for this topic.")

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AMOUR · Research agents</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%236C4CF1'/><text x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Georgia' font-weight='700'>A</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/web/app.css?v=3">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <a class="brand" href="#research">
+      <span class="mark">A</span>
+      <span><b>AMOUR</b><small>Research agents</small></span>
+    </a>
+    <nav id="nav">
+      <a href="#research" data-page="research"><i data-icon="spark"></i>Research</a>
+      <a href="#library" data-page="library"><i data-icon="book"></i>Library<em id="count-research"></em></a>
+      <a href="#ask" data-page="ask"><i data-icon="chat"></i>Ask your reports</a>
+      <a href="#prices" data-page="prices"><i data-icon="chart"></i>Price tracker</a>
+      <a href="#watch" data-page="watch"><i data-icon="eye"></i>Watchlist<em id="count-due"></em></a>
+    </nav>
+    <div class="rail-foot">
+      <button id="theme" class="ghost"><i data-icon="moon"></i><span>Dark mode</span></button>
+      <p>Gemini · Tavily · ChromaDB<br>Fact-checks run on your PC</p>
+    </div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <div><span class="eyebrow" id="eyebrow">Workspace</span><h1 id="title">Research</h1></div>
+      <div class="topbar-right" id="topbar-right"></div>
+    </header>
+    <section id="page"></section>
+  </main>
+</div>
+<div id="toast" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="/web/app.js?v=3"></script>
+</body>
+</html>
